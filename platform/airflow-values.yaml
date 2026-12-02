@@ -4,7 +4,7 @@ airflowVersion: "3.0.2"
 defaultAirflowTag: "3.0.2"
 apiSecretKey: shoppers-lab-api-secret
 jwtSecret: shoppers-lab-jwt-secret
-fernetKey: "ZmFrZS1mZXJuZXQta2V5LWZvci1sYWItb25seS0wMDAwMDA="
+fernetKey: "c2hvcHBlcnMtbGFiLWZlcm5ldC1rZXktMzJieXRlcyE="
 webserverSecretKey: shoppers-lab-webserver-secret
 
 redis: {enabled: false}

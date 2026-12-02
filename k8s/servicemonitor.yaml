@@ -1,0 +1,12 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: shoppers-service
+  labels: {app: shoppers}
+spec:
+  selector:
+    matchLabels: {app: shoppers}   # метка на Service (k8s/service.yaml)
+  endpoints:
+    - port: http                   # имя порта Service; без имени таргета в Prometheus не будет
+      path: /metrics
+      interval: 15s

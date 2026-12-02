@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:   # деплой по кнопке: Actions, Shoppers CI/CD, Run workflow (ветка main)
 
 permissions:
   contents: read
@@ -58,7 +59,7 @@ jobs:
     name: build
     runs-on: ubuntu-latest
     needs: tests
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
       packages: write
@@ -85,14 +86,15 @@ jobs:
           context: .
           push: true
           tags: ${{ steps.image.outputs.image }}
-          provenance: false  
+          provenance: false
+          build-args: GIT_SHA=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
   deploy:
     name: deploy
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, kind]
     concurrency:
       group: deploy-kind
@@ -105,6 +107,9 @@ jobs:
       KIND_CLUSTER: mlops   
       IMAGE: ${{ needs.build.outputs.image }}
       POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+      # учебные ключи S3 из задания; platform/up.sh создаёт тот же секрет, здесь он обновляется из CI
+      S3_ACCESS_KEY: ${{ secrets.S3_ACCESS_KEY || 'dvcadmin' }}
+      S3_SECRET_KEY: ${{ secrets.S3_SECRET_KEY || 'dvc-secret-123' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -155,6 +160,14 @@ jobs:
             --from-literal=DATABASE_URL="postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/shoppers" \
             --dry-run=client -o yaml | kubectl apply -f -
 
+      - name: Create S3 Secret (ключи для dvc pull в подах Airflow)
+        shell: bash
+        run: |
+          kubectl create secret generic s3-credentials \
+            --from-literal=AWS_ACCESS_KEY_ID="$S3_ACCESS_KEY" \
+            --from-literal=AWS_SECRET_ACCESS_KEY="$S3_SECRET_KEY" \
+            --dry-run=client -o yaml | kubectl apply -f -
+
       - name: Start PostgreSQL
         run: |
           kubectl apply -f k8s/postgres.yaml
@@ -168,6 +181,20 @@ jobs:
           kubectl apply -f k8s/service.yaml -f k8s/ingress.yaml -f k8s/hpa.yaml
           kubectl rollout status deployment/shoppers-service --timeout=300s
           kubectl get pods,ingress,hpa -o wide
+
+      - name: Monitoring and DAG
+        shell: bash
+        run: |
+          set -euo pipefail
+          # ServiceMonitor и дашборд Grafana (ConfigMap с меткой grafana_dashboard)
+          kubectl apply -f k8s/servicemonitor.yaml -f k8s/dashboard.yaml
+          # DAG доезжает в Airflow ConfigMap'ом; Airflow находит файл через 1-2 минуты, это нормально
+          kubectl -n airflow create configmap airflow-dags --from-file=dags/ --dry-run=client -o yaml | kubectl apply -f -
+          # образ для подов validate и train: переменная Airflow, DAG читает её как {{ var.value.shoppers_image }}
+          kubectl -n airflow rollout status deploy/airflow-scheduler --timeout=180s
+          kubectl -n airflow exec deploy/airflow-scheduler -c scheduler -- airflow variables set shoppers_image "$IMAGE"
+          kubectl -n airflow exec deploy/airflow-scheduler -c scheduler -- airflow variables get shoppers_image
+          kubectl get servicemonitor,configmap -l 'app=shoppers' || true
 
       - name: Smoke through Ingress
         shell: bash
@@ -193,13 +220,19 @@ jobs:
           jq -e --arg v "$EXPECTED" --argjson thr "$THR" \
             '(.score >= 0 and .score <= 1) and (.purchase == (.score >= $thr)) and (.model_version == $v)' /tmp/predict.json >/dev/null
 
-          # 3) мусор даёт 422 с request_id
+          # 3) версия модели есть в метриках пода. Проверяем метрику-версию, а не счётчик запросов: Ingress выбирает под
+          #    случайно, и второй под может ещё не принять ни одного запроса (его счётчик пуст), а версия есть с первой секунды
+          curl --fail -sS -H "$SVC" "$U/metrics" > /tmp/metrics.txt
+          grep -E "^shoppers_model_info\{version=\"${EXPECTED}\"\} 1(\.0)?$" /tmp/metrics.txt
+          echo "metrics: shoppers_model_info{version=${EXPECTED}} найден"
+
+          # 4) мусор даёт 422 с request_id
           status=$(curl -sS -o /tmp/invalid.json -w '%{http_code}' -X POST -H "$SVC" -H 'Content-Type: application/json' \
             --data '{"BounceRates":-1}' "$U/v1/predict")
           test "$status" = "422"
           echo "invalid request HTTP status: $status"
 
-          # 4) в базе лежат строки ровно этих двух запросов. Запись идёт в BackgroundTask после ответа: ждём, а не угадываем
+          # 5) в базе лежат строки ровно этих двух запросов. Запись идёт в BackgroundTask после ответа: ждём, а не угадываем
           row() {
             local rid="$1" out=""
             for attempt in $(seq 1 20); do

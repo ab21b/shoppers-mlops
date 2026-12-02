@@ -10,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.background import BackgroundTask
 
-from shoppers import db
+from shoppers import db, metrics
 from shoppers.config import settings
 from shoppers.model_store import load_model
 from shoppers.schemas import Features, Prediction
@@ -32,6 +32,7 @@ async def lifespan(app: FastAPI):
     )
     if not 0.0 <= app.state.threshold <= 1.0:
         raise ValueError("PREDICTION_THRESHOLD must be between 0 and 1")
+    metrics.set_model_version(app.state.version)
     db.init()
     yield
     app.state.pipeline = None
@@ -39,6 +40,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="shoppers-service", version="1.0", lifespan=lifespan,
               description="Вероятность покупки в интернет-магазине (Random Forest, online shoppers intention)")  # fmt: skip
+metrics.setup(app)
 
 
 @app.get("/health")
@@ -87,6 +89,7 @@ def predict(x: Features, bg: BackgroundTasks) -> Prediction:
         )
 
     purchase = score >= app.state.threshold
+    metrics.observe_prediction(score, purchase)
     latency_ms = round((time.perf_counter() - t0) * 1000, 2)
     bg.add_task(db.save_prediction, request_id, payload, version, score, purchase, latency_ms, 200)
     return Prediction(score=score, purchase=purchase, model_version=version, request_id=request_id, latency_ms=latency_ms)

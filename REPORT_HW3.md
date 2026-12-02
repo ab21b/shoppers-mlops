@@ -27,7 +27,7 @@ Runner name: hw3-kind                                                           
 
 Нужны: Docker Desktop, kind, kubectl, helm, uv, git (README, «Установка с нуля»).
 
-1. `uv run python platform/up.py`: кластер `mlops` (порт 80), Traefik, MLflow, metrics-server.
+1. `bash platform/up.sh` (в HW3 был `platform/up.py`, он удалён в HW4).
 2. `uv run dvc pull`: данные из хранилища DVC (рядом с репозиторием лежит папка `dvc-storage`).
 3. Три запуска обучения (README, раздел «Платформа…»): MAX_DEPTH = 4, 2, 11.
 4. Runner (токен берется в Settings, Actions, Runners, New self-hosted runner)
