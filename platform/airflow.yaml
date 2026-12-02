@@ -1,0 +1,46 @@
+# Всё, что нужно Airflow снаружи чарта: пустой ConfigMap с DAG (CI его заполняет), Ingress и права.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: airflow-dags, namespace: airflow}
+data:
+  placeholder.txt: "DAG кладёт CI (job deploy, шаг «мониторинг и DAG»)"
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: airflow, namespace: airflow}
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: airflow.localhost
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: airflow-api-server, port: {number: 8080}}}}
+---
+# Задачи DAG запускают поды (validate, train) и перезапускают наш сервис. Права только в namespace default
+# и на один деплоймент: shoppers-service (resourceNames). Чужой деплоймент перезапустить нельзя.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: shoppers-rollout, namespace: default}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [create, get, list, watch, delete, patch]
+  - apiGroups: [""]
+    resources: [pods/log, pods/exec]
+    verbs: [get, list, create]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [shoppers-service]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: shoppers-rollout, namespace: default}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: shoppers-rollout}
+subjects:
+  - {kind: ServiceAccount, name: airflow-scheduler, namespace: airflow}
+  - {kind: ServiceAccount, name: airflow-worker, namespace: airflow}
+  - {kind: ServiceAccount, name: airflow-dag-processor, namespace: airflow}
