@@ -1,13 +1,3 @@
-"""Проверка данных: две схемы pandera. Запуск:  python -m shoppers.data
-
-ROWS    правила для каждой строки: типы, диапазоны, допустимые значения. Их можно проверить и на образце в CI.
-EXPORT  правила для выгрузки целиком (те же колонки плюс уникальность строк): объём и распределения. На образце не проверить.
-
-При нарушениях: failure_cases.csv артефактом в MLflow, у прогона тег valid=false, код выхода 1.
-Проверяется «очищенный слой»: CSV из DVC (версия v2: полные дубли убраны в домашке 3, коммит 9e78314), колонки без
-лишних пробелов. Идентификатора сессии в датасете нет, поэтому уникальность проверяется по строке целиком.
-"""
-
 import hashlib
 import os
 import sys
@@ -24,10 +14,6 @@ EXPERIMENT = os.getenv("VALIDATE_EXPERIMENT", "shoppers-validate")
 
 MONTHS = ["Feb", "Mar", "May", "June", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]  # в данных нет Jan и Apr
 VISITORS = ["New_Visitor", "Returning_Visitor", "Other"]
-
-# Границы совпадают с контрактом сервиса (schemas.Features): что прошло проверку данных, сервис не отвергнет.
-# По смыслу: счётчики страниц и длительности не отрицательны, доли в [0, 1]. По данным (12205 строк): максимум
-# Administrative 27, ProductRelated 705, PageValues 362, BounceRates и ExitRates 0.2, поэтому верхние границы с запасом.
 RANGES: dict[str, tuple[float, float]] = {
     "Administrative": (0, 100),
     "Administrative_Duration": (0, 100_000),
@@ -57,9 +43,6 @@ ROWS = pa.DataFrameSchema(
     },
     strict=True,  # лишняя или потерянная колонка это ошибка
 )
-
-# Правила для выгрузки целиком. Объём почти бинарная проверка («выгрузка обрезана»). Остальные с порогом: он взят вокруг
-# значения на текущих данных с запасом, чтобы честный дрейф проходил, а смена единиц или обнулённый признак нет.
 MIN_ROWS = 10_000  # сейчас 12205; меньше 80% от нормы это обрезанная выгрузка
 MSG_MEDIAN = "медиана ProductRelated_Duration вне 300..1200 с: сменились единицы?"  # сейчас 609 с; в минутах было бы около 10
 MSG_REVENUE = "доля покупок вне 0.10..0.22: сдвинулся таргет"  # сейчас 0.156
@@ -71,7 +54,6 @@ def msg_rows(min_rows: int) -> str:
 
 
 def _measure(df: pd.DataFrame) -> dict[str, float]:
-    """Измеренное значение для каждого сообщения: pandera не знает «плохого значения» у проверки всей выгрузки."""
     return {
         MSG_MEDIAN: float(df["ProductRelated_Duration"].median()),
         MSG_REVENUE: float(df[TARGET].mean()),
@@ -98,7 +80,6 @@ EXPORT = export_schema()
 
 
 def file_md5(path: Path) -> str:
-    """Тот же md5, что DVC пишет в .dvc-файл: по нему видно, на какой версии данных обучена модель."""
     return hashlib.md5(path.read_bytes()).hexdigest()
 
 
@@ -109,7 +90,6 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def failure_cases(df: pd.DataFrame, min_rows: int = MIN_ROWS) -> pd.DataFrame | None:
-    """None, если выгрузка в порядке; иначе таблица нарушений (failure_cases pandera, у проверок всей выгрузки подставлено измеренное)."""
     try:
         export_schema(min_rows).validate(df, lazy=True)
     except pa.errors.SchemaErrors as e:
