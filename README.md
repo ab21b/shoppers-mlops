@@ -52,9 +52,10 @@ curl -H "Host: shoppers.localhost" http://127.0.0.1/health
 curl -H "Host: shoppers.localhost" -H "Content-Type: application/json" --data @good.json http://127.0.0.1/v1/predict
 ```
 
-**Данные.** Файл `data/online_shoppers_intention.csv` в git не хранится. Если его нет: скачать исходный CSV с Kaggle
-(ссылка выше) и выполнить `uv run python scripts/prepare_data.py <скачанный.csv>` (убирает полные дубли: 12330 -> 12205), затем
-`uv run dvc status` должен ответить `Data and pipelines are up to date`.
+**Данные.** Файл `data/online_shoppers_intention.csv` в git не хранится (в git только указатель `.dvc`). Если его нет:
+скачать исходный CSV с Kaggle (ссылка выше, 12330 строк) и выполнить
+`uv run python scripts/prepare_data.py <скачанный.csv>`. Скрипт убирает полные дубли (12330 -> 12205), записывает файл так же,
+как это было сделано при версионировании, и сам сверяет md5 с указателем: должно быть `OK: совпадает с указателем .dvc`.
 
 **Windows: имена `*.localhost`.** Если `uv run python -c "import socket; print(socket.gethostbyname('s3.localhost'))"`
 печатает не `127.0.0.1`, добавьте в `C:\Windows\System32\drivers\etc\hosts` строку
