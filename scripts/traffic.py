@@ -63,7 +63,8 @@ def main() -> None:
             stats["ok" if code == 200 else "errors"] += 1
             versions[version if code == 200 else f"HTTP{code}:{version}"] += 1
             if time.time() - last >= 5:
-                print(f"{time.strftime('%H:%M:%S')} ok={stats['ok']} errors={stats['errors']} versions={dict(versions)}", flush=True)
+                summary = f"ok={stats['ok']} errors={stats['errors']} versions={dict(versions)}"
+                print(f"{time.strftime('%H:%M:%S')} {summary}", flush=True)
                 stats.clear()
                 versions.clear()
                 last = time.time()

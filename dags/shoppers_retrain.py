@@ -28,7 +28,7 @@ COMMON = dict(namespace="mlops", in_cluster=True, image="{{ var.value.shoppers_i
     # каждый день в 03:00 по Москве; пропущенные запуски не догоняем, в том числе при снятии с паузы
     schedule=CronTriggerTimetable("0 3 * * *", timezone="Europe/Moscow"),
     catchup=False,
-    params={"max_depth": Param(11, type="integer", minimum=1, maximum=30, description="глубина деревьев Random Forest; 2 даёт модель хуже champion")},
+    params={"max_depth": Param(11, type="integer", minimum=1, maximum=30, description="глубина RandomForest")},
     tags=["shoppers"],
 )
 def shoppers_retrain():
@@ -65,7 +65,11 @@ def shoppers_retrain():
             d = apps.read_namespaced_deployment("shoppers-service", "default")
             s, want = d.status, d.spec.replicas
             print(f"updated={s.updated_replicas} available={s.available_replicas} из {want}")
-            if (s.observed_generation or 0) >= d.metadata.generation and (s.updated_replicas or 0) == want == (s.replicas or 0) == (s.available_replicas or 0):
+            rolled_out = (
+                (s.observed_generation or 0) >= d.metadata.generation
+                and (s.updated_replicas or 0) == want == (s.replicas or 0) == (s.available_replicas or 0)
+            )
+            if rolled_out:
                 return
             time.sleep(5)
         raise TimeoutError("shoppers-service не докатился за 10 минут")
