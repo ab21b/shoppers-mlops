@@ -107,9 +107,6 @@ jobs:
       KIND_CLUSTER: mlops   
       IMAGE: ${{ needs.build.outputs.image }}
       POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
-      # учебные ключи S3 из задания; platform/up.sh создаёт тот же секрет, здесь он обновляется из CI
-      S3_ACCESS_KEY: ${{ secrets.S3_ACCESS_KEY || 'dvcadmin' }}
-      S3_SECRET_KEY: ${{ secrets.S3_SECRET_KEY || 'dvc-secret-123' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -160,14 +157,6 @@ jobs:
             --from-literal=DATABASE_URL="postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/shoppers" \
             --dry-run=client -o yaml | kubectl apply -f -
 
-      - name: Create S3 Secret (ключи для dvc pull в подах Airflow)
-        shell: bash
-        run: |
-          kubectl create secret generic s3-credentials \
-            --from-literal=AWS_ACCESS_KEY_ID="$S3_ACCESS_KEY" \
-            --from-literal=AWS_SECRET_ACCESS_KEY="$S3_SECRET_KEY" \
-            --dry-run=client -o yaml | kubectl apply -f -
-
       - name: Start PostgreSQL
         run: |
           kubectl apply -f k8s/postgres.yaml
@@ -178,7 +167,7 @@ jobs:
         run: |
           kubectl apply -f k8s/configmap.yaml
           sed "s|__IMAGE__|${IMAGE}|g" k8s/deployment.yaml | kubectl apply -f -
-          kubectl apply -f k8s/service.yaml -f k8s/ingress.yaml -f k8s/hpa.yaml
+          kubectl apply -f k8s/service.yaml -f k8s/hpa.yaml   # Ingress сервиса живёт в platform/ingress.yaml (его ставит up.sh)
           kubectl rollout status deployment/shoppers-service --timeout=300s
           kubectl get pods,ingress,hpa -o wide
 
@@ -186,15 +175,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # ServiceMonitor и дашборд Grafana (ConfigMap с меткой grafana_dashboard)
-          kubectl apply -f k8s/servicemonitor.yaml -f k8s/dashboard.yaml
+          # ServiceMonitor (Prometheus) и дашборд (ConfigMap с меткой grafana_dashboard, namespace monitoring)
+          kubectl apply -f k8s/monitoring/
           # DAG доезжает в Airflow ConfigMap'ом; Airflow находит файл через 1-2 минуты, это нормально
-          kubectl -n airflow create configmap airflow-dags --from-file=dags/ --dry-run=client -o yaml | kubectl apply -f -
+          kubectl -n mlops create configmap airflow-dags --from-file=dags/ --dry-run=client -o yaml | kubectl apply -f -
           # образ для подов validate и train: переменная Airflow, DAG читает её как {{ var.value.shoppers_image }}
-          kubectl -n airflow rollout status deploy/airflow-scheduler --timeout=180s
-          kubectl -n airflow exec deploy/airflow-scheduler -c scheduler -- airflow variables set shoppers_image "$IMAGE"
-          kubectl -n airflow exec deploy/airflow-scheduler -c scheduler -- airflow variables get shoppers_image
-          kubectl get servicemonitor,configmap -l 'app=shoppers' || true
+          kubectl -n mlops rollout status deploy/airflow --timeout=300s
+          kubectl -n mlops exec deploy/airflow -- airflow variables set shoppers_image "$IMAGE"
+          kubectl -n mlops exec deploy/airflow -- airflow variables get shoppers_image
 
       - name: Smoke through Ingress
         shell: bash

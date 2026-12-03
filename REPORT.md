@@ -21,7 +21,7 @@ flowchart LR
   gh -->|deploy на runner| kind[kind: манифесты, ConfigMap с DAG, переменная образа]
 ```
 
-Кто кого вызывает: клиент идёт через Traefik в сервис; сервис при старте спрашивает у MLflow версию `champion`, на каждый запрос пишет строку в Postgres. Prometheus по ServiceMonitor собирает `/metrics`, Grafana рисует. Airflow по расписанию (или кнопкой) запускает поды из образа сервиса: они забирают данные из S3 кластера (`dvc pull`), проверяют, обучают и регистрируют модель в MLflow; если гейт пропустил, Airflow перезапускает деплоймент, и новые поды берут новый `champion`.
+Кто кого вызывает: клиент идёт через Traefik в сервис; сервис при старте спрашивает у MLflow версию `champion`, на каждый запрос пишет строку в Postgres. Prometheus по ServiceMonitor собирает `/metrics`, Grafana рисует. Airflow (один под в namespace `mlops`, как в эталоне) по расписанию или кнопкой запускает поды из образа сервиса в том же namespace: они забирают данные из S3 кластера (`dvc pull`), проверяют, обучают и регистрируют модель в MLflow; если гейт пропустил, Airflow перезапускает деплоймент, и новые поды берут новый `champion`.
 
 ## 2. Кто что хранит
 
@@ -100,10 +100,9 @@ flowchart LR
 
 Репозиторий собран без доступа к кластеру, Docker и сети, поэтому следующее написано, но ни разу не запускалось:
 
-- манифесты `platform/` (чарты и их значения, RustFS, Airflow 3), `platform/up.sh`: эталон ML_PRO2026 был недоступен автоматически, манифесты написаны с нуля. Версии чартов (`PROM_CHART`, `AIRFLOW_CHART`) и имена ресурсов Airflow (`airflow-api-server`, `airflow-scheduler`) нужно сверить с реальностью при первом запуске;
-- `uv.lock` не пересобран: после правки `pyproject.toml` выполнить `uv lock`, иначе `uv sync --locked` в CI упадёт;
-- тесты `tests/test_data_validation.py` и импорты pandera/instrumentator не запускались (пакеты не стояли). Логика порогов проверена на настоящих данных и на образце pandas'ом;
-- DAG не загружался в Airflow, API pandera и instrumentator взяты по документации.
+- манифесты `platform/` и `platform/up.sh` взяты из эталона ML_PRO2026 (s3.yaml, airflow.yaml, monitoring-values.yaml, ingress.yaml, up.sh) с заменой имён `churn` на `shoppers`; добавлен только metrics-server из HW3. Свои сборки HW3 (`mlflow.yaml`, `traefik-values.yaml`) оставлены как были;
+- `uv.lock` не пересобран: после правки `pyproject.toml` выполнить `uv lock`, иначе `uv sync --locked` в CI и `uv sync --frozen` в Docker упадут или поставят старый набор;
+- тесты `tests/test_data_validation.py`, импорты pandera и instrumentator, сам DAG не запускались. Пороги проверки данных сверены с настоящим датасетом и образцом pandas'ом.
 
 ## 8. Переделки
 

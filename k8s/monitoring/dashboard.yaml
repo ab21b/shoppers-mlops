@@ -1,8 +1,9 @@
-# Дашборд для Grafana: сайдкар подбирает ConfigMap по метке grafana_dashboard: "1" (platform/monitoring-values.yaml)
+# Grafana из kube-prometheus-stack подхватывает ConfigMap с меткой grafana_dashboard: "1" в namespace monitoring
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: shoppers-dashboard
+  namespace: monitoring
   labels:
     grafana_dashboard: "1"
 data:
@@ -154,7 +155,7 @@ data:
           "targets": [
             {
               "refId": "A",
-              "expr": "shoppers_model_info{app=\"shoppers\"}",
+              "expr": "shoppers_model_info",
               "legendFormat": ""
             }
           ],
@@ -181,7 +182,7 @@ data:
           "targets": [
             {
               "refId": "A",
-              "expr": "sum by (version) (shoppers_model_info{app=\"shoppers\"})",
+              "expr": "sum by (version) (shoppers_model_info)",
               "legendFormat": "{{version}}"
             }
           ],

@@ -10,7 +10,7 @@
 """
 
 from prometheus_client import Counter, Gauge, Histogram
-from prometheus_fastapi_instrumentator import Instrumentator, metrics
+from prometheus_fastapi_instrumentator import Instrumentator
 
 # Ручка делает predict_proba одной строки у леса из 200 деревьев с n_jobs=1: порядка 10-50 мс.
 # Бакеты густо вокруг этого диапазона и редко на хвосте (медленные ответы под нагрузкой).
@@ -36,8 +36,8 @@ def observe_prediction(score: float, purchase: bool) -> None:
 
 
 def setup(app) -> None:
-    """HTTP-метрики и /metrics. Служебные ручки не считаем: пробы kubelet шумели бы в графиках."""
-    inst = Instrumentator(excluded_handlers=["/metrics", "/health", "/ready"])
-    inst.add(metrics.requests())
-    inst.add(metrics.latency(buckets=LATENCY_BUCKETS))
-    inst.instrument(app).expose(app, include_in_schema=False)
+    """HTTP-метрики и /metrics. Служебные ручки не считаем: пробы kubelet шумели бы в графиках.
+    Штатные бакеты задержки (0.1, 0.5, 1 с) слишком грубые для ручки в десятки миллисекунд, поэтому свои."""
+    Instrumentator(excluded_handlers=["/metrics", "/health", "/ready"]).instrument(
+        app, latency_lowr_buckets=LATENCY_BUCKETS
+    ).expose(app, include_in_schema=False)

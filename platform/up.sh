@@ -1,74 +1,66 @@
 #!/usr/bin/env bash
-# Платформа одной командой: kind (порт 80), Traefik, MLflow, S3 (RustFS), Prometheus+Grafana, Airflow.
-#   bash platform/up.sh                 # кластер mlops
-#   CLUSTER=other bash platform/up.sh   # другое имя (то же имя нужно в ci.yml, KIND_CLUSTER)
-# Повторный запуск безопасен. Нужны: docker, kind, kubectl, helm.
+# Платформа одной командой: kind с портом 80, Traefik, MLflow, Airflow, S3 (RustFS), Prometheus, Grafana, metrics-server.
+# Повторный запуск безопасен: что уже стоит, только обновится.
+#
+#   bash platform/up.sh                    кластер mlops
+#   CLUSTER=other bash platform/up.sh      другое имя кластера (то же нужно в ci.yml, KIND_CLUSTER)
+#
+# Ключи S3 по умолчанию учебные. Свои: S3_KEY=... S3_SECRET=... bash platform/up.sh
 set -euo pipefail
+CLUSTER=${CLUSTER:-mlops}
+S3_KEY=${S3_KEY:-dvcadmin}
+S3_SECRET=${S3_SECRET:-dvc-secret-123}
 cd "$(dirname "$0")/.."
 
-CLUSTER="${CLUSTER:-mlops}"
-CTX="kind-${CLUSTER}"
-TRAEFIK_CHART=41.6.0
-METRICS_CHART=3.14.0
-PROM_CHART=75.15.1
-AIRFLOW_CHART=1.18.0
-S3_USER=dvcadmin
-S3_PASS=dvc-secret-123   # учебные ключи, как в задании; в реальном проекте они были бы в секрете CI
+echo "== кластер $CLUSTER"
+kind get clusters | grep -qx "$CLUSTER" || kind create cluster --name "$CLUSTER" --config platform/kind-config.yaml
+kubectl config use-context "kind-$CLUSTER" >/dev/null
 
-for t in docker kind kubectl helm; do
-  command -v "$t" >/dev/null || { echo "не найден '$t' в PATH"; exit 1; }
+echo "== образы, скачанные заранее (docker pull), кладём прямо в узел"
+# kind load docker-image падает на мультиплатформенных образах, если Docker Desktop хранит их в containerd
+# ("content digest ... not found"), поэтому через архив одной платформы
+ARCH=$(docker version --format '{{.Server.Arch}}')
+TMP=$(mktemp -d)
+for img in apache/airflow:3.3.2 ghcr.io/mlflow/mlflow:v3.16.1 rustfs/rustfs:1.0.0; do
+  if docker image inspect "$img" >/dev/null 2>&1; then
+    docker save --platform "linux/$ARCH" "$img" -o "$TMP/image.tar" \
+      && kind load image-archive "$TMP/image.tar" --name "$CLUSTER" >/dev/null && echo "  $img"
+  fi
 done
-k() { kubectl --context "$CTX" "$@"; }
-h() { helm --kube-context "$CTX" "$@"; }
+rm -rf "$TMP"
 
-echo "== кластер ${CLUSTER}"
-if ! kind get clusters | grep -qx "$CLUSTER"; then
-  kind create cluster --name "$CLUSTER" --config platform/kind-config.yaml
-fi
+echo "== MLflow, S3, Airflow"
+kubectl apply -f platform/mlflow.yaml
+kubectl -n mlops create secret generic s3-credentials \
+  --from-literal=AWS_ACCESS_KEY_ID="$S3_KEY" --from-literal=AWS_SECRET_ACCESS_KEY="$S3_SECRET" \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply -f platform/s3.yaml -f platform/airflow.yaml
 
-echo "== репозитории helm"
+echo "== Traefik, Prometheus и Grafana"
 helm repo add traefik https://traefik.github.io/charts >/dev/null 2>&1 || true
-helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/ >/dev/null 2>&1 || true
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts >/dev/null 2>&1 || true
-helm repo add apache-airflow https://airflow.apache.org >/dev/null 2>&1 || true
-helm repo update >/dev/null
+helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/ >/dev/null 2>&1 || true
+helm upgrade --install traefik traefik/traefik --version 41.6.0 \
+  -n traefik --create-namespace -f platform/traefik-values.yaml --wait
+# metrics-server нужен HPA и kubectl top (HW3)
+helm upgrade --install metrics-server metrics-server/metrics-server --version 3.14.0 \
+  -n kube-system -f platform/metrics-server-values.yaml --wait
+helm upgrade --install monitoring prometheus-community/kube-prometheus-stack --version 91.5.2 \
+  -n monitoring --create-namespace -f platform/monitoring-values.yaml
+kubectl apply -f platform/ingress.yaml
 
-echo "== Traefik"
-h upgrade --install traefik traefik/traefik --version "$TRAEFIK_CHART" -n traefik --create-namespace \
-  -f platform/traefik-values.yaml --wait
+echo "== ждём поды"
+kubectl -n mlops rollout status deploy/mlflow deploy/rustfs deploy/airflow --timeout=15m
+kubectl -n monitoring rollout status deploy/monitoring-grafana --timeout=15m
 
-echo "== MLflow и S3 (RustFS)"
-k apply -f platform/mlflow.yaml
-k apply -f platform/s3.yaml
-k apply -f platform/ingress.yaml
-k -n mlops rollout status deploy/rustfs --timeout=5m
-k -n mlops rollout status deploy/mlflow --timeout=10m
+echo "== бакет dvc в S3"
+for i in $(seq 1 30); do
+  code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT --aws-sigv4 "aws:amz:us-east-1:s3" \
+    --user "$S3_KEY:$S3_SECRET" http://s3.localhost/dvc) || code=000
+  case $code in 200|409) echo "бакет dvc есть ($code)"; break ;; esac
+  sleep 2
+done
 
-echo "== бакет dvc"
-k -n mlops delete job create-bucket --ignore-not-found >/dev/null
-k apply -f platform/bucket-job.yaml
-k -n mlops wait --for=condition=complete job/create-bucket --timeout=3m
-
-echo "== ключи S3 для подов (DVC в Airflow-задачах и в сервисе)"
-k create secret generic s3-credentials \
-  --from-literal=AWS_ACCESS_KEY_ID="$S3_USER" --from-literal=AWS_SECRET_ACCESS_KEY="$S3_PASS" \
-  --dry-run=client -o yaml | k apply -f -
-
-echo "== metrics-server"
-h upgrade --install metrics-server metrics-server/metrics-server --version "$METRICS_CHART" -n kube-system \
-  -f platform/metrics-server-values.yaml --wait
-
-echo "== Prometheus и Grafana"
-h upgrade --install monitoring prometheus-community/kube-prometheus-stack --version "$PROM_CHART" \
-  -n monitoring --create-namespace -f platform/monitoring-values.yaml --wait --timeout 10m
-
-echo "== Airflow"
-k create namespace airflow --dry-run=client -o yaml | k apply -f -
-k apply -f platform/airflow.yaml
-h upgrade --install airflow apache-airflow/airflow --version "$AIRFLOW_CHART" -n airflow \
-  -f platform/airflow-values.yaml --timeout 15m --wait
-
-k get pods -A
 echo
-echo "MLflow  http://mlflow.localhost      Grafana http://grafana.localhost (admin/admin)"
-echo "Airflow http://airflow.localhost     S3 консоль http://s3-console.localhost (${S3_USER}/${S3_PASS})"
+echo "Готово:  http://mlflow.localhost  http://airflow.localhost  http://grafana.localhost (admin/admin)"
+echo "         http://s3-console.localhost/rustfs/console/index.html ($S3_KEY / $S3_SECRET)"

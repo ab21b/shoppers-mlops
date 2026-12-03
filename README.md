@@ -28,7 +28,7 @@ Windows: *.localhost для Python, см. примечание ниже.
 git clone https://github.com/ab21b/shoppers-mlops.git && cd shoppers-mlops
 uv sync
 
-# 2. платформа одной командой: kind, Traefik, MLflow, S3 (RustFS), Prometheus, Grafana, Airflow (10-15 минут)
+# 2. платформа одной командой: kind, Traefik, MLflow, S3 (RustFS), Prometheus, Grafana, Airflow, Ingress сервиса (10-15 минут)
 bash platform/up.sh
 kubectl --context kind-mlops get pods -A        # всё Running/Completed
 
@@ -59,6 +59,7 @@ curl -H "Host: shoppers.localhost" -H "Content-Type: application/json" --data @g
 **Windows: имена `*.localhost`.** Если `uv run python -c "import socket; print(socket.gethostbyname('s3.localhost'))"`
 печатает не `127.0.0.1`, добавьте в `C:\Windows\System32\drivers\etc\hosts` строку
 `127.0.0.1 mlflow.localhost s3.localhost s3-console.localhost grafana.localhost airflow.localhost shoppers.localhost`.
+(`scripts/traffic.py` и curl из Quickstart ходят на `127.0.0.1` с заголовком Host, им hosts не нужен; он нужен `dvc` и клиенту MLflow.)
 
 ## Адреса интерфейсов
 
@@ -68,8 +69,7 @@ curl -H "Host: shoppers.localhost" -H "Content-Type: application/json" --data @g
 | MLflow | http://mlflow.localhost |
 | Airflow (без логина) | http://airflow.localhost |
 | Grafana (admin / admin) | http://grafana.localhost, дашборд `shoppers-service` |
-| Prometheus | http://prometheus.localhost |
-| S3, консоль (dvcadmin / dvc-secret-123) | http://s3-console.localhost |
+| S3, консоль (dvcadmin / dvc-secret-123) | http://s3-console.localhost/rustfs/console/index.html |
 
 ## Переобучение руками
 

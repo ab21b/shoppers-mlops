@@ -1,9 +1,10 @@
-"""Проверка данных без датасета: правила для строк гоняем на образце из tests/fixtures (300 строк)."""
+"""Проверка данных без датасета: в CI его нет (он в DVC), правила гоняем на образце из tests/fixtures (300 строк)."""
 
 import pandas as pd
+import pandera.pandas as pa
 import pytest
 
-from shoppers.data import MIN_ROWS, ROW_SCHEMA, clean, validate
+from shoppers.data import MIN_ROWS, MSG_MEDIAN, ROWS, clean, failure_cases, msg_rows
 from tests.conftest import ROOT
 
 
@@ -13,33 +14,31 @@ def sample() -> pd.DataFrame:
 
 
 def test_good_rows_pass(sample):
-    ROW_SCHEMA.validate(sample, lazy=True)  # не бросает
-    ok, failures = validate(sample, min_rows=len(sample))  # объём подгоняем под образец, остальные пороги настоящие
-    assert ok, failures.to_string()
+    ROWS.validate(sample, lazy=True)  # не бросает
+    # объём подгоняем под образец, остальные пороги настоящие: образец должен им удовлетворять
+    assert failure_cases(sample, min_rows=len(sample)) is None
 
 
 def test_corrupted_value_is_caught(sample):
     bad = sample.copy()
     bad.loc[3, "BounceRates"] = -1.0  # вне [0, 1]
     bad.loc[7, "Month"] = "Jan"  # такого месяца в данных нет
-    ok, failures = validate(bad, min_rows=len(bad))
-    assert not ok
-    caught = set(failures.loc[failures["level"] == "row", "column"])
-    assert {"BounceRates", "Month"} <= caught
+    with pytest.raises(pa.errors.SchemaErrors) as e:
+        ROWS.validate(bad, lazy=True)
+    assert set(e.value.failure_cases["column"]) == {"BounceRates", "Month"}
 
 
-def test_small_extract_is_rejected(sample):
+def test_small_export_is_rejected(sample):
     assert len(sample) < MIN_ROWS
-    ok, failures = validate(sample)  # образец из 300 строк это «обрезанная выгрузка»
-    assert not ok
-    assert "min_rows" in set(failures["check"])
+    fc = failure_cases(sample)  # 300 строк это «обрезанная выгрузка»
+    assert fc is not None
+    assert msg_rows(MIN_ROWS) in set(fc["check"])
 
 
 def test_wrong_units_are_caught_by_distribution(sample):
     # типы те же, значения в допустимых диапазонах, но длительность в минутах вместо секунд
-    bad = sample.copy()
-    bad["ProductRelated_Duration"] = bad["ProductRelated_Duration"] / 60
-    ok, failures = validate(bad, min_rows=len(bad))
-    assert not ok
-    assert "median_ProductRelated_Duration" in set(failures["check"])
-    assert failures.loc[failures["check"] == "median_ProductRelated_Duration", "failure_case"].iloc[0] < 300
+    bad = sample.assign(ProductRelated_Duration=sample["ProductRelated_Duration"] / 60)
+    fc = failure_cases(bad, min_rows=len(bad))
+    assert fc is not None
+    row = fc[fc["check"] == MSG_MEDIAN]
+    assert len(row) == 1 and row["failure_case"].iloc[0] < 300

@@ -1,7 +1,7 @@
 """Генератор трафика через Ingress: живые запросы с нашими признаками, пока Airflow выкатывает модель.
 
     uv run python scripts/traffic.py                    # 5 запросов/с, до Ctrl C
-    uv run python scripts/traffic.py --rps 10 --seconds 120
+    uv run python scripts/traffic.py --rps 10 --seconds 120 --bad 0.05   # 5% заведомо плохих (BounceRates=-1): 422 на графике
 
 Каждые 5 секунд печатает: сколько запросов, сколько ошибок, какие версии модели ответили. При выкате с preStop
 ошибок быть не должно (errors=0), а версия в строке должна перейти со старой на новую.
@@ -47,6 +47,7 @@ def main() -> None:
     ap.add_argument("--host", default="shoppers.localhost")
     ap.add_argument("--rps", type=float, default=5)
     ap.add_argument("--seconds", type=float, default=0, help="0 = до Ctrl C")
+    ap.add_argument("--bad", type=float, default=0.0, help="доля заведомо плохих запросов")
     args = ap.parse_args()
 
     data = rows()
@@ -55,7 +56,10 @@ def main() -> None:
     start = last = time.time()
     try:
         while not args.seconds or time.time() - start < args.seconds:
-            code, version = one(args.url, args.host, random.choice(data))
+            row = dict(random.choice(data))
+            if random.random() < args.bad:
+                row["BounceRates"] = -1
+            code, version = one(args.url, args.host, row)
             stats["ok" if code == 200 else "errors"] += 1
             versions[version if code == 200 else f"HTTP{code}:{version}"] += 1
             if time.time() - last >= 5:
