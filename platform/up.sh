@@ -1,11 +1,3 @@
-#!/usr/bin/env bash
-# Платформа одной командой: kind с портом 80, Traefik, MLflow, Airflow, S3 (RustFS), Prometheus, Grafana, metrics-server.
-# Повторный запуск безопасен: что уже стоит, только обновится.
-#
-#   bash platform/up.sh                    кластер mlops
-#   CLUSTER=other bash platform/up.sh      другое имя кластера (то же нужно в ci.yml, KIND_CLUSTER)
-#
-# Ключи S3 по умолчанию учебные. Свои: S3_KEY=... S3_SECRET=... bash platform/up.sh
 set -euo pipefail
 CLUSTER=${CLUSTER:-mlops}
 S3_KEY=${S3_KEY:-dvcadmin}
@@ -17,15 +9,13 @@ kind get clusters | grep -qx "$CLUSTER" || kind create cluster --name "$CLUSTER"
 kubectl config use-context "kind-$CLUSTER" >/dev/null
 
 echo "== образы, скачанные заранее (docker pull), кладём прямо в узел"
-# kind load docker-image падает на мультиплатформенных образах, если Docker Desktop хранит их в containerd
-# ("content digest ... not found"), поэтому через архив одной платформы
 ARCH=$(docker version --format '{{.Server.Arch}}')
 TMP=$(mktemp -d)
-for img in apache/airflow:3.3.2 ghcr.io/mlflow/mlflow:v3.16.1 rustfs/rustfs:1.0.0; do
-  if docker image inspect "$img" >/dev/null 2>&1; then
-    docker save --platform "linux/$ARCH" "$img" -o "$TMP/image.tar" \
-      && kind load image-archive "$TMP/image.tar" --name "$CLUSTER" >/dev/null && echo "  $img"
-  fi
+for img in $(grep -v '^#' platform/images.txt); do
+  docker exec "$CLUSTER-control-plane" crictl inspecti "$img" >/dev/null 2>&1 && continue
+  docker image inspect "$img" >/dev/null 2>&1 || docker pull --platform "linux/$ARCH" "$img"
+  docker save --platform "linux/$ARCH" "$img" -o "$TMP/image.tar" \
+    && kind load image-archive "$TMP/image.tar" --name "$CLUSTER" >/dev/null && echo "  $img"
 done
 rm -rf "$TMP"
 
@@ -36,12 +26,17 @@ kubectl -n mlops create secret generic s3-credentials \
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -f platform/s3.yaml -f platform/airflow.yaml
 
+echo "== ждем control plane и поды mlops"
+kubectl -n kube-system wait --for=condition=Ready pod -l component=kube-controller-manager --timeout=10m
+kubectl -n kube-system wait --for=condition=Ready pod -l component=kube-scheduler --timeout=10m
+kubectl -n mlops rollout status deploy/mlflow deploy/rustfs deploy/airflow --timeout=15m
+
 echo "== Traefik, Prometheus и Grafana"
 helm repo add traefik https://traefik.github.io/charts >/dev/null 2>&1 || true
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts >/dev/null 2>&1 || true
 helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/ >/dev/null 2>&1 || true
 helm upgrade --install traefik traefik/traefik --version 41.6.0 \
-  -n traefik --create-namespace -f platform/traefik-values.yaml --wait
+  -n traefik --create-namespace -f platform/traefik-values.yaml --wait --timeout 10m
 # metrics-server нужен HPA и kubectl top (HW3)
 helm upgrade --install metrics-server metrics-server/metrics-server --version 3.14.0 \
   -n kube-system -f platform/metrics-server-values.yaml --wait

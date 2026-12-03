@@ -43,7 +43,6 @@ uv run python -m shoppers.data                           # проверка да
 uv run python -m shoppers.train                          # версия 1 -> champion
 
 # 5. runner для deploy (в своём форке): токен в Settings, Actions, Runners, New self-hosted runner
-#    TODO(автор): вставить свою команду запуска runner (метка kind, --network kind, сокет Docker), как в HW3
 
 # 6. первый деплой по кнопке: Actions, Shoppers CI/CD, Run workflow (main). Или push в main.
 
