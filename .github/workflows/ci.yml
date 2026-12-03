@@ -99,7 +99,7 @@ jobs:
     concurrency:
       group: deploy-kind
       cancel-in-progress: false
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: read
