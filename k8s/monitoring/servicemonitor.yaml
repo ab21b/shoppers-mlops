@@ -1,0 +1,14 @@
+# Prometheus Operator находит сервисы с меткой app: shoppers и раз в 15 секунд забирает /metrics с порта http
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: shoppers-service
+  namespace: default
+spec:
+  selector:
+    matchLabels:
+      app: shoppers
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s

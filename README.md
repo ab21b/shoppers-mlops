@@ -2,91 +2,102 @@
 
 [![ci](https://github.com/ab21b/shoppers-mlops/actions/workflows/ci.yml/badge.svg)](https://github.com/ab21b/shoppers-mlops/actions/workflows/ci.yml)
 
-Random Forest на датасете [Online Shoppers Purchasing Intention](https://www.kaggle.com/datasets/imakash3011/online-shoppers-purchasing-intention-dataset)
-в виде FastAPI-сервиса: логи запросов в Postgres, Docker/compose, Kubernetes (kind), CI/CD в GitHub Actions.
-ROC-AUC на отложенном тесте 0.934, порог классификации 0.393.
-Отчет по платформе, реестру моделей, DVC, HPA: [REPORT.md](REPORT.md). Отчет по предыдущим этапам: [REPORT_HW1_HW2.md](REPORT_HW1_HW2.md).
+**Что за сервис.** FastAPI-сервис `POST /v1/predict`: по признакам одной сессии интернет-магазина (страницы, длительности,
+доли отказов, месяц, тип посетителя) отвечает вероятностью покупки и классом по порогу из паспорта модели. Каждый запрос
+(и успешный, и 422/500) пишется в Postgres с `request_id`. Сервис живёт в Kubernetes (kind) за Traefik Ingress, отдаёт
+метрики Prometheus, дашборд в Grafana.
+
+**Что за модель.** Random Forest (200 деревьев) в одном `sklearn.Pipeline` с препроцессингом на датасете
+[Online Shoppers Purchasing Intention](https://www.kaggle.com/datasets/imakash3011/online-shoppers-purchasing-intention-dataset)
+(12205 сессий, покупают около 15.6%). Модель лежит в реестре MLflow (`shoppers-rf`), сервис берёт версию с алиасом
+`champion`. Переобучение идёт в Airflow: проверка данных, обучение с гейтом по PR-AUC, выкат. Данные под версиями в DVC,
+хранилище S3 внутри кластера. Отчёт: [REPORT.md](REPORT.md); отчёт по HW3: [REPORT_HW3.md](REPORT_HW3.md).
 
 ## Требования
 
-Python 3.11, uv, Docker Desktop, kind, kubectl, k9s, Helm
+Docker Desktop (или Docker Engine), kind, kubectl, helm, uv, git, bash (Git Bash на Windows). Свободный порт 80.
+Windows: *.localhost для Python, см. примечание ниже.
 
-После установки откройте терминал заново и проверьте: `uv --version`, `git --version`, `docker ps`, `kind --version`, `kubectl version --client`.
-Порты 8000 (compose) и 8080 (port-forward kind) должны быть свободны.
+## Quickstart
 
-## Проверка
+Всё от чистого клона до ответа сервиса через Ingress. Команды в bash (Windows: Git Bash; PowerShell:
+`& "C:\Program Files\Git\bin\bash.exe" platform/up.sh`).
 
 ```bash
+# 1. клон и зависимости
 git clone https://github.com/ab21b/shoppers-mlops.git && cd shoppers-mlops
+uv sync
 
-uv run pytest                                  # 1. тесты
-docker compose up -d --build                   # 2. compose: сервис + Postgres
-uv run python scripts/kind_up.py               # 3. kind: две реплики, пробы, ответ модели через port-forward
+# 2. платформа одной командой: kind, Traefik, MLflow, S3 (RustFS), Prometheus, Grafana, Airflow, Ingress сервиса (10-15 минут)
+bash platform/up.sh
+kubectl --context kind-mlops get pods -A        # всё Running/Completed
+
+# 3. данные: файл должен лежать в data/ (см. «Данные» ниже), затем в S3 кластера
+uv run dvc remote modify --local laptop access_key_id dvcadmin
+uv run dvc remote modify --local laptop secret_access_key dvc-secret-123
+uv run dvc push                                  # git хранит только data/*.dvc
+
+# 4. первый champion в реестре (нужен до первого деплоя: сервис при старте берёт champion)
+export MLFLOW_TRACKING_URI=http://mlflow.localhost      # PowerShell: $env:MLFLOW_TRACKING_URI = "http://mlflow.localhost"
+uv run python -m shoppers.data                           # проверка данных, прогон в MLflow (valid=true)
+uv run python -m shoppers.train                          # версия 1 -> champion
+
+# 5. runner для deploy (в своём форке): токен в Settings, Actions, Runners, New self-hosted runner
+
+# 6. первый деплой по кнопке: Actions, Shoppers CI/CD, Run workflow (main). Или push в main.
+
+# 7. ответ сервиса через Ingress
+curl -H "Host: shoppers.localhost" http://127.0.0.1/health
+curl -H "Host: shoppers.localhost" -H "Content-Type: application/json" --data @good.json http://127.0.0.1/v1/predict
 ```
 
-Что должно получиться:
+**Данные.** Файл `data/online_shoppers_intention.csv` в git не хранится (в git только указатель `.dvc`). Если его нет:
+скачать исходный CSV с Kaggle (ссылка выше, 12330 строк) и выполнить
+`uv run python scripts/prepare_data.py <скачанный.csv>`. Скрипт убирает полные дубли (12330 -> 12205), записывает файл так же,
+как это было сделано при версионировании, и сам сверяет md5 с указателем: должно быть `OK: совпадает с указателем .dvc`.
 
-1. **Тесты:** все зеленые, интеграционные тесты с базой пропущены (`skipped`), потому что `DATABASE_URL` не задан.
-2. **compose:** `docker compose ps` показывает `healthy` у `api` и `db`. После этого сервис слушает `localhost:8000` (`/docs`, `/health`, `/ready`, `/v1/predict`).
-3. **kind:** скрипт собирает образ, создает кластер `mlpro`, загружает образ, создает секрет и базу, применяет `k8s/`, ждет rollout и печатает ответ модели, полученный через port-forward. `kubectl get pods` показывает две реплики `shoppers-service-...` в статусе `Running`.
+**Windows: имена `*.localhost`.** Если `uv run python -c "import socket; print(socket.gethostbyname('s3.localhost'))"`
+печатает не `127.0.0.1`, добавьте в `C:\Windows\System32\drivers\etc\hosts` строку
+`127.0.0.1 mlflow.localhost s3.localhost s3-console.localhost grafana.localhost airflow.localhost shoppers.localhost`.
+(`scripts/traffic.py` и curl из Quickstart ходят на `127.0.0.1` с заголовком Host, им hosts не нужен; он нужен `dvc` и клиенту MLflow.)
 
-В конце: `docker compose down -v` и `uv run python scripts/kind_up.py --delete`.
+## Адреса интерфейсов
 
-## Платформа, реестр моделей и деплой в свой кластер 
+| Что | Адрес |
+|---|---|
+| Сервис, Swagger | http://shoppers.localhost/docs |
+| MLflow | http://mlflow.localhost |
+| Airflow (без логина) | http://airflow.localhost |
+| Grafana (admin / admin) | http://grafana.localhost, дашборд `shoppers-service` |
+| S3, консоль (dvcadmin / dvc-secret-123) | http://s3-console.localhost/rustfs/console/index.html |
 
-Проверка из раздела выше (три команды) этого не требует: там модель берется из файла в образе. Ниже платформа,
-в которой сервис получает модель из реестра MLflow по алиасу `champion`.
+## Переобучение руками
 
-```powershell
-uv run python platform/up.py                   # kind (порт 80), Traefik, MLflow, metrics-server; кластер mlops
+В Airflow DAG `shoppers_retrain` (снять с паузы; по расписанию идёт в 03:00 UTC): Trigger DAG, в конфиге по умолчанию
+`{"max_depth": 11}`. Задачи: `validate` -> `train` -> `promoted` -> `rollout`.
+
+```bash
+# сценарий «гейт не пустил»: модель хуже champion, rollout skipped
+# Airflow UI: Trigger DAG w/ config {"max_depth": 2}
+
+# сценарий «плохая выгрузка»: данные испорчены так, что ничего не падает; validate красный, дальше задачи не идут
+uv run python scripts/make_bad_data.py units          # или category, empty
+uv run dvc add data/online_shoppers_intention.csv
+uv run dvc push                                       # СНАЧАЛА push данных...
+git add data/*.dvc && git commit -m "data: бракованная выгрузка (units)" && git push   # ...ПОТОМ git push
+# откат
+git revert HEAD --no-edit && uv run dvc checkout --force && git push
 ```
 
-Интерфейсы: <http://mlflow.localhost> (MLflow), <http://shoppers.localhost/docs> (сервис).
-Если ОС не резолвит `*.localhost`, MLflow доступен и так: `kubectl --context kind-mlops -n mlops port-forward svc/mlflow 5000:5000` и `MLFLOW_TRACKING_URI=http://127.0.0.1:5000`.
+Трафик для дашборда и проверки выката (в соседнем терминале): `uv run python scripts/traffic.py --rps 5`.
+Ошибок (`errors=`) во время выката быть не должно.
 
-Обучение и регистрация (каждый запуск создает версию в реестре; гейт решает, станет ли она `champion`):
+## Проверка и тесты
 
-```powershell
-$env:MLFLOW_TRACKING_URI = "http://mlflow.localhost"
-uv run dvc pull                                # данные из хранилища DVC (data/online_shoppers_intention.csv)
-$env:MAX_DEPTH = "4";  uv run python -m shoppers.train   # первая версия -> champion
-$env:MAX_DEPTH = "2";  uv run python -m shoppers.train   # хуже -> только challenger
-$env:MAX_DEPTH = "11"; uv run python -m shoppers.train   # лучше на MIN_GAIN -> champion
-```
+`uv run pytest` (без датасета и без кластера; интеграционные тесты с базой пропускаются без `DATABASE_URL`).
+`uv run python -m shoppers.data` проверяет данные из `data/` схемами pandera.
 
-Метрика гейта: PR-AUC, запас `GATE_MIN_GAIN=0.005` (см. REPORT.md). Каждый прогон логирует `data_md5`: md5 файла данных, он совпадает с md5 в `data/online_shoppers_intention.csv.dvc`.
+Откат модели без пересборки образа: в MLflow перевесить `champion` на прошлую версию и
+`kubectl --context kind-mlops rollout restart deploy/shoppers-service`.
 
-Деплой в этот кластер делает GitHub Actions: job `deploy` идет на self-hosted runner (метка `kind`), запущенном в Docker в сети kind. Порядок и команды: REPORT.md, раздел «Как воспроизвести».
-
-Откат модели без пересборки образа: в MLflow UI перевесить `champion` на прошлую версию, затем
-
-```powershell
-kubectl --context kind-mlops rollout restart deploy/shoppers-service
-kubectl --context kind-mlops rollout status deploy/shoppers-service
-curl.exe -H "Host: shoppers.localhost" http://127.0.0.1/health
-```
-
-Нагрузка и автомасштабирование (HPA, `k8s/hpa.yaml`):
-
-```powershell
-uv run --with locust locust -f locustfile.py --headless -u 60 -r 20 -t 4m --host http://127.0.0.1
-kubectl --context kind-mlops get hpa -w
-```
-
-## Приложения
-
-**pytest зеленый**
-
-![pytest](docs/screens/01_pytest.png)
-
-**SELECT из таблицы логов (после compose): строки 200 и 422**
-
-![select](docs/screens/02_select_logs.png)
-
-**`kubectl get pods` и ответ `/v1/predict` через port-forward**
-
-![pods and predict](docs/screens/03_get_pods_and_predict.png)
-
-**k9s с подами сервиса**
-
-![k9s](docs/screens/04_k9s.png)
+В конце: `kind delete cluster --name mlops`.

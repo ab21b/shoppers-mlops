@@ -17,12 +17,13 @@ spec:
       labels:
         app: shoppers
     spec:
+      terminationGracePeriodSeconds: 30
       containers:
         - name: api
           image: __IMAGE__
           imagePullPolicy: IfNotPresent
           ports:
-            - containerPort: 8000
+            - {name: http, containerPort: 8000}
           envFrom:
             - configMapRef:
                 name: shoppers-config
@@ -33,6 +34,8 @@ spec:
                   name: shoppers-db
                   key: DATABASE_URL
           lifecycle:
+            # Пауза перед SIGTERM: Traefik и endpoints успевают убрать под из балансировки, пока он ещё отвечает.
+            # Без неё часть запросов во время выката может попасть в уже останавливающийся под (обрыв соединения).
             preStop:
               sleep: {seconds: 5}
           startupProbe:

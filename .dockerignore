@@ -6,9 +6,15 @@ __pycache__/
 .ruff_cache/
 .ipynb_checkpoints/
 .env
-data/
+# данные не в образ: ни кэш DVC, ни сами файлы (указатели data/*.dvc нужны, поэтому data/ не исключаем целиком)
+.dvc/cache/
+.dvc/tmp/
+.dvc/config.local
+data/*.csv
+dvc-storage/
 docs/
 k8s/
+dags/
 notebooks/
 scripts/
 tests/

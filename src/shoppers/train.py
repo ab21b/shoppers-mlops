@@ -97,6 +97,9 @@ def feature_importance_figure(pipeline, top: int = 15):
 
 
 def git_commit() -> str:
+    # в образе нет git: коммит приходит из сборки (ARG GIT_SHA в Dockerfile), локально спрашиваем git
+    if os.getenv("GIT_COMMIT"):
+        return os.environ["GIT_COMMIT"][:7]
     try:
         return subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     except Exception:
@@ -183,6 +186,11 @@ def main() -> dict:
     if old_md5 and old_md5 != data_md5:
         result["warning"] = "champion обучен на других данных (data_md5 различается): метрики сравниваются на разных выборках"
     print(json.dumps(result, ensure_ascii=False))
+    # Airflow (KubernetesPodOperator, do_xcom_push) читает результат из /airflow/xcom/return.json: так задача promoted
+    # узнаёт решение гейта
+    xcom_dir = Path(os.getenv("XCOM_DIR", "/airflow/xcom"))
+    if xcom_dir.is_dir():
+        (xcom_dir / "return.json").write_text(json.dumps(result, ensure_ascii=False))
     return result
 
 
