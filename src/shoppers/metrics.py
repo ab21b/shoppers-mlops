@@ -1,5 +1,6 @@
 from prometheus_client import Counter, Gauge, Histogram
 from prometheus_fastapi_instrumentator import Instrumentator
+
 LATENCY_BUCKETS = (0.005, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.15, 0.25, 0.5, 1.0, 2.5)
 
 # Скор модели в [0, 1]; порог покупки у нас около 0.4, поэтому шаг мельче в середине
