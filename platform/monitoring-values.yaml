@@ -2,12 +2,16 @@
 alertmanager:
   enabled: false
 
+kubeStateMetrics:
+  enabled: false
+
 # на kind эти компоненты не отдают метрики наружу, в Prometheus были бы красные таргеты
 kubeEtcd: {enabled: false}
 kubeControllerManager: {enabled: false}
 kubeScheduler: {enabled: false}
 kubeProxy: {enabled: false}
 nodeExporter: {enabled: false}
+
 
 grafana:
   adminPassword: admin
@@ -22,3 +26,4 @@ prometheus:
     retention: 2d
     resources:
       requests: {cpu: 100m, memory: 400Mi}
+      limits: {memory: 768Mi}
