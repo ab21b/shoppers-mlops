@@ -69,6 +69,14 @@ spec:
   resources:
     requests: {storage: 1Gi}
 ---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: airflow-dags
+  namespace: mlops
+data:
+  placeholder.txt: "DAG кладёт CI (шаг Monitoring and DAG)"
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -96,6 +104,7 @@ spec:
             # kubelet кладёт файлы ConfigMap в скрытую папку и ссылается на неё симлинком ..data;
             # если читать сам /opt/airflow/dags, Airflow видит одну папку дважды и падает
             - {name: AIRFLOW__CORE__DAGS_FOLDER, value: /opt/airflow/dags/..data}
+            - {name: AIRFLOW__CORE__FERNET_KEY, value: "c2hvcHBlcnMtbGFiLWZlcm5ldC1rZXktMzJieXRlcyE="}
           ports:
             - containerPort: 8080
           volumeMounts:
