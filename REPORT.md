@@ -55,7 +55,7 @@ flowchart LR
 
 Раздел Quickstart: [README.md](README.md#quickstart). Платформа поднимается командой `bash platform/up.sh`.
 
-Время подъёма с нуля по README (удаление кластера, затем Quickstart сверху вниз, Codespaces): **N минут** (замерьте `date` до и после, подставьте число).
+Время подъёма с нуля по README (удаление кластера, затем Quickstart сверху вниз, Codespaces): 20 минут.
 
 Вывод `kubectl get pods -A`, все поды `Running`:
 

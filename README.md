@@ -126,7 +126,11 @@ Runner запускается контейнером в сети `kind` с до�
 `<ЛОГИН>`, `<РЕПОЗИТОРИЙ>` и `<ТОКЕН>`, угловые скобки уберите.
  
 ```bash
-# TODO(автор): вставьте свою рабочую команду запуска runner (метка kind, --network kind, сокет Docker)
+docker run -d --name gh-runner --restart unless-stopped --network kind \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -e REPO_URL=https://github.com/<логин>/<репозиторий> \
+  -e RUNNER_TOKEN=<токен> -e RUNNER_NAME=codespace-kind -e LABELS=kind \
+  myoung34/github-runner:latest
 ```
  
 ### 8. Первый деплой
