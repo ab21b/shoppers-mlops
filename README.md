@@ -36,15 +36,25 @@ kubectl --context kind-mlops get pods -A        # всё Running/Completed
 uv run dvc remote modify --local laptop access_key_id dvcadmin
 uv run dvc remote modify --local laptop secret_access_key dvc-secret-123
 uv run dvc push                                  # git хранит только data/*.dvc
+uv run dvc add data/online_shoppers_intention.csv   # кладёт файл в локальный кэш DVC; указатель .dvc не меняется (git status чист)
 
 # 4. первый champion в реестре (нужен до первого деплоя: сервис при старте берёт champion)
 export MLFLOW_TRACKING_URI=http://mlflow.localhost      # PowerShell: $env:MLFLOW_TRACKING_URI = "http://mlflow.localhost"
+export PYTHONPATH=src                                   # PowerShell: $env:PYTHONPATH = "src"  (иначе No module named 'shoppers')
 uv run python -m shoppers.data                           # проверка данных, прогон в MLflow (valid=true)
 uv run python -m shoppers.train                          # версия 1 -> champion
 
 # 5. runner для deploy (в своём форке): токен в Settings, Actions, Runners, New self-hosted runner
+docker run -d --name gh-runner --restart unless-stopped --network kind \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -e REPO_URL=https://github.com/<ваш_логин>/<репозиторий> \
+  -e RUNNER_TOKEN=<токен> -e RUNNER_NAME=codespace-kind -e LABELS=kind \
+  myoung34/github-runner:latest
 
 # 6. первый деплой по кнопке: Actions, Shoppers CI/CD, Run workflow (main). Или push в main.
+#    DAG появляется в Airflow через 1-2 минуты. Если через 3 минуты его нет: kubectl -n mlops rollout restart deploy/airflow
+#    Если задача падает с Variable shoppers_image not found:
+#    kubectl -n mlops exec deploy/airflow -- airflow variables set shoppers_image "$(kubectl get deploy shoppers-service -o jsonpath='{.spec.template.spec.containers[0].image}')"
 
 # 7. ответ сервиса через Ingress
 curl -H "Host: shoppers.localhost" http://127.0.0.1/health
@@ -60,6 +70,7 @@ curl -H "Host: shoppers.localhost" -H "Content-Type: application/json" --data @g
 печатает не `127.0.0.1`, добавьте в `C:\Windows\System32\drivers\etc\hosts` строку
 `127.0.0.1 mlflow.localhost s3.localhost s3-console.localhost grafana.localhost airflow.localhost shoppers.localhost`.
 (`scripts/traffic.py` и curl из Quickstart ходят на `127.0.0.1` с заголовком Host, им hosts не нужен; он нужен `dvc` и клиенту MLflow.)
+Linux и Codespaces. Те же имена: echo "127.0.0.1 mlflow.localhost s3.localhost s3-console.localhost grafana.localhost airflow.localhost shoppers.localhost" | sudo tee -a /etc/hosts. Удалённый кластер: порт 80 нужно пробросить на 127.0.0.1:80 ноутбука (вкладка Ports в VS Code, подключённом к Codespace, или gh codespace ports forward 80:80); адрес вида *.devtunnels.ms не подходит, Traefik выбирает сервис по имени хоста.
 
 ## Адреса интерфейсов
 

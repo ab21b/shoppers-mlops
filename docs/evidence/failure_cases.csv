@@ -1,0 +1,2 @@
+column,failure_case,index,schema_context,check,check_number
+,10.149047618333332,,DataFrameSchema,медиана ProductRelated_Duration вне 300..1200 с: сменились единицы?,1

@@ -160,7 +160,7 @@ jobs:
       - name: Start PostgreSQL
         run: |
           kubectl apply -f k8s/postgres.yaml
-          kubectl rollout status deployment/postgres --timeout=120s
+          kubectl rollout status deployment/postgres --timeout=300s
 
       - name: Deploy API
         shell: bash

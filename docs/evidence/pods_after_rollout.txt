@@ -1,0 +1,3 @@
+NAME                               READY   STATUS    RESTARTS   AGE   IP            NODE                  NOMINATED NODE   READINESS GATES
+shoppers-service-7b97c6ddb-2wfbj   1/1     Running   0          64m   10.244.0.30   mlops-control-plane   <none>           <none>
+shoppers-service-7b97c6ddb-lthxv   1/1     Running   0          64m   10.244.0.31   mlops-control-plane   <none>           <none>

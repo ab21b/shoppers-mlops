@@ -1,0 +1,3 @@
+{"status":"ok","model_version":"shoppers-rf-v2","model_source":"registry","prediction_threshold":0.3925}# HELP shoppers_model_info Версия модели, загруженной в этот под (значение всегда 1)
+# TYPE shoppers_model_info gauge
+shoppers_model_info{version="shoppers-rf-v2"} 1.0

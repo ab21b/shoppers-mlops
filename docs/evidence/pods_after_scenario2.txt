@@ -1,0 +1,3 @@
+NAME                                READY   STATUS    RESTARTS   AGE
+shoppers-service-77b7869795-ghsb9   1/1     Running   0          21m
+shoppers-service-77b7869795-hbr4b   1/1     Running   0          21m
