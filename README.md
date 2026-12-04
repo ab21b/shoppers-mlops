@@ -79,18 +79,18 @@ kubectl --context kind-mlops get pods -A
 `(Get-Command kind).Source` покажет папку; в Git Bash `echo 'export PATH="$PATH:/c/Users/<вы>/<папка>"' >> ~/.bashrc` и новый терминал.
  
 ### 4. Данные
- 
-Файл данных в git не хранится (в git только указатель `data/online_shoppers_intention.csv.dvc`). Нужен исходный CSV
-(12330 строк): [UCI](https://archive.ics.uci.edu/dataset/468/online+shoppers+purchasing+intention+dataset) или
-[Kaggle](https://www.kaggle.com/datasets/imakash3011/online-shoppers-purchasing-intention-dataset). Скрипт убирает полные дубли
-(12330 -> 12205), записывает файл так же, как при версионировании, и сверяет md5 с указателем:
- 
+
+Файл данных в git не хранится (в git только указатель `data/online_shoppers_intention.csv.dvc`). Он лежит отдельно, как
+вложение релиза `data-v2`; md5 совпадает с указателем.
+
 ```bash
-curl -L -o /tmp/online_shoppers_raw.csv https://archive.ics.uci.edu/static/public/468/data.csv
-uv run python scripts/prepare_data.py /tmp/online_shoppers_raw.csv
+mkdir -p data
+curl -L -o data/online_shoppers_intention.csv https://github.com/ab21b/shoppers-mlops/releases/download/data-v2/online_shoppers_intention.csv
+uv run dvc status
 ```
- 
-Ожидается строка `OK: совпадает с указателем .dvc`. Если там `НЕ СОВПАЛ`, скачайте файл с Kaggle руками и запустите скрипт с путём к нему.
+
+Ожидается `Data and pipelines are up to date`. Запасной вариант: исходный CSV (UCI или Kaggle) и
+`uv run python scripts/prepare_data.py <скачанный.csv>`, скрипт сам проверит md5 (`OK: совпадает с указателем .dvc`).
  
 ### 5. Данные в S3 кластера (DVC)
  
