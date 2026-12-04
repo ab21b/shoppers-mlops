@@ -82,6 +82,7 @@ flowchart LR
 ```
 online_shoppers_intention.csv.dvc
 ```
+Файл данных в git не хранится; очищенная версия (md5 aad39ccafa885f5c4fb248f78c31ee11) лежит вложением релиза data-v2
 
 ### 3.4. Проверка данных
 
